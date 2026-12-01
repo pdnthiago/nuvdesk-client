@@ -59,6 +59,17 @@ constexpr UINT kForceRedrawMaxTries = 25;
 // per call (each nudge re-enters the 100ms resize wait).
 constexpr UINT kForceRedrawCheapTries = 2;
 
+// NuvDesk 1.0.20 (01/12): janela de aceite que aparecia transparente e ficava assim para
+// sempre. O gerenciador de conexoes nasce oculto, entao o primeiro quadro e GERADO com a
+// janela escondida (first_frame_rendered_ = true) e a protecao acima nunca mais arma. Se
+// um quadro for rejeitado depois, na sequencia restore/resize/show/minimize/restore do
+// showCmWindow, nada agenda outro e o fundo nunca e pintado (hbrBackground = 0).
+// Aqui, toda vez que a janela aparece ou sai do minimizado, ela e redesenhada algumas
+// vezes: custa pouco quando esta tudo certo e conserta quando nao esta.
+constexpr UINT_PTR kShownRefreshTimerId = 0xFB16;
+constexpr UINT kShownRefreshIntervalMs = 500;
+constexpr UINT kShownRefreshTries = 8;
+
 // Re-enters the embedder's OnWindowSizeChanged by nudging the Flutter child
 // window by 1px and back: this resets the resize target and resends the window
 // metrics. Same as BaseFlutterWindow::ForceChildRefresh() on the
@@ -163,6 +174,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   KillTimer(GetHandle(), kForceRedrawTimerId);
+  KillTimer(GetHandle(), kShownRefreshTimerId);
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -170,10 +182,28 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+void FlutterWindow::ArmShownRefresh(HWND hwnd) {
+  if (!flutter_controller_) {
+    return;
+  }
+  shown_refresh_tries_ = 0;
+  SetTimer(hwnd, kShownRefreshTimerId, kShownRefreshIntervalMs, nullptr);
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // NuvDesk: antes dos plugins, porque o window_manager consome o SIZE_MINIMIZED.
+  if (message == WM_SIZE) {
+    if (wparam == SIZE_MINIMIZED) {
+      was_minimized_ = true;
+    } else if (was_minimized_) {
+      was_minimized_ = false;
+      ArmShownRefresh(hwnd);
+    }
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -218,8 +248,27 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         }
         return 0;
       }
+      if (wparam == kShownRefreshTimerId) {
+        if (!flutter_controller_ || !IsWindowVisible(hwnd)) {
+          // Ocultada de novo: o proximo WM_SHOWWINDOW rearma.
+          KillTimer(hwnd, kShownRefreshTimerId);
+        } else if (!IsIconic(hwnd)) {
+          // Minimizada a view tem tamanho 0: so conta tentativa com a janela na tela.
+          ForceChildRefresh(flutter_controller_->view()->GetNativeWindow());
+          if (++shown_refresh_tries_ >= kShownRefreshTries) {
+            KillTimer(hwnd, kShownRefreshTimerId);
+          }
+        } else {
+          // Minimizada: o WM_SIZE da restauracao rearma.
+          KillTimer(hwnd, kShownRefreshTimerId);
+        }
+        return 0;
+      }
       break;
     case WM_SHOWWINDOW:
+      if (wparam == TRUE) {
+        ArmShownRefresh(hwnd);
+      }
       // A window created hidden (e.g. the connection manager) may be shown
       // long after the creation-time force-redraw timer has given up, and
       // FancyZones moves windows exactly when they are shown. Re-arm the

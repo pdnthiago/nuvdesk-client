@@ -36,6 +36,11 @@ class FlutterWindow : public Win32Window {
 
   // Number of force-redraw attempts made so far.
   UINT force_redraw_tries_ = 0;
+
+  // NuvDesk: redesenho sempre que a janela aparece (ver kShownRefreshTimerId).
+  void ArmShownRefresh(HWND hwnd);
+  UINT shown_refresh_tries_ = 0;
+  bool was_minimized_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
