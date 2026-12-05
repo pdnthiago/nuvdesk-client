@@ -2186,6 +2186,15 @@ impl Connection {
             && crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER) != "Y"
     }
 
+    // NuvDesk (05/12): "Visualizar tela" do painel entra com disable_keyboard no login e nunca pode
+    // mostrar nada ao cliente. Sem senha valida, recusa sem abrir a janela de aceite.
+    fn nuvdesk_so_visualizacao(lr: &LoginRequest) -> bool {
+        lr.option
+            .as_ref()
+            .map(|o| o.disable_keyboard.enum_value() == Ok(BoolOption::Yes))
+            .unwrap_or(false)
+    }
+
     fn try_start_cm(&mut self, peer_id: String, name: String, authorized: bool) {
         self.send_to_cm(ipc::Data::Login {
             id: self.inner.id(),
@@ -2829,7 +2838,9 @@ impl Connection {
                         return keep_alive;
                     }
                 }
-                self.try_start_cm(lr.my_id, lr.my_name, false);
+                if !Self::nuvdesk_so_visualizacao(&lr) {
+                    self.try_start_cm(lr.my_id, lr.my_name, false);
+                }
                 if hbb_common::get_version_number(&lr.version)
                     >= hbb_common::get_version_number("1.2.0")
                 {
@@ -2850,6 +2861,11 @@ impl Connection {
                         return keep_alive;
                     }
                 }
+                if Self::nuvdesk_so_visualizacao(&lr) {
+                    self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
+                        .await;
+                    return true;
+                }
                 self.try_start_cm(lr.my_id, lr.my_name, false);
             } else {
                 let (failure, res) = self.check_failure(0).await;
@@ -2861,7 +2877,9 @@ impl Connection {
                     self.check_update_temporary_password(false);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
-                    self.try_start_cm(lr.my_id, lr.my_name, false);
+                    if !Self::nuvdesk_so_visualizacao(&lr) {
+                        self.try_start_cm(lr.my_id, lr.my_name, false);
+                    }
                 } else {
                     self.update_failure_with_scope(failure, true, 0, FailureScope::Default);
                     if !self.send_logon_response_and_keep_alive().await {
