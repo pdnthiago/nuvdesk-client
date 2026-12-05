@@ -2188,9 +2188,8 @@ impl Connection {
 
     // NuvDesk (05/12): "Visualizar tela" do painel entra com disable_keyboard no login e nunca pode
     // mostrar nada ao cliente. Sem senha valida, recusa sem abrir a janela de aceite.
-    fn nuvdesk_so_visualizacao(lr: &LoginRequest) -> bool {
-        lr.option
-            .as_ref()
+    fn nuvdesk_so_visualizacao(option: Option<&hbb_common::message_proto::OptionMessage>) -> bool {
+        option
             .map(|o| o.disable_keyboard.enum_value() == Ok(BoolOption::Yes))
             .unwrap_or(false)
     }
@@ -2838,7 +2837,7 @@ impl Connection {
                         return keep_alive;
                     }
                 }
-                if !Self::nuvdesk_so_visualizacao(&lr) {
+                if !Self::nuvdesk_so_visualizacao(lr.option.as_ref()) {
                     self.try_start_cm(lr.my_id, lr.my_name, false);
                 }
                 if hbb_common::get_version_number(&lr.version)
@@ -2861,7 +2860,7 @@ impl Connection {
                         return keep_alive;
                     }
                 }
-                if Self::nuvdesk_so_visualizacao(&lr) {
+                if Self::nuvdesk_so_visualizacao(lr.option.as_ref()) {
                     self.send_login_error(crate::client::LOGIN_MSG_NO_PASSWORD_ACCESS)
                         .await;
                     return true;
@@ -2877,7 +2876,7 @@ impl Connection {
                     self.check_update_temporary_password(false);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
                         .await;
-                    if !Self::nuvdesk_so_visualizacao(&lr) {
+                    if !Self::nuvdesk_so_visualizacao(lr.option.as_ref()) {
                         self.try_start_cm(lr.my_id, lr.my_name, false);
                     }
                 } else {
